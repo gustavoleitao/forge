@@ -1,0 +1,49 @@
+version: 2
+
+project_name: forge
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: forge
+    main: .
+    binary: forge
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X github.com/gustavoleitao/forge/cmd.version={{.Version}}
+
+archives:
+  - id: forge
+    formats: [tar.gz]
+    name_template: >-
+      {{ .ProjectName }}_{{ .Os }}_{{ .Arch }}
+
+checksum:
+  name_template: "checksums.txt"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+
+homebrew_casks:
+  - name: forge
+    repository:
+      owner: gustavoleitao
+      name: homebrew-tap
+    directory: Casks
+    homepage: "https://github.com/gustavoleitao/forge"
+    description: "CLI para conduzir a criação de especificações de sistema (SDD) com o Claude Code"
+    binaries:
+      - forge
