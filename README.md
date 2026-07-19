@@ -33,11 +33,13 @@ curl -fsSL https://raw.githubusercontent.com/gustavoleitao/forge/main/install.sh
 ## Uso
 
 ```sh
-forge init      # prepara o diretório atual para operar com o forge
-forge version   # exibe a versão instalada
+forge init         # prepara o diretório atual para operar com o forge
+forge spec create  # cria uma nova especificação, via entrevista de negócio com o Claude Code
+forge version      # exibe a versão instalada
 ```
 
-O `forge init`:
+### `forge init`
+
 1. Verifica as dependências (Claude Code obrigatório; GitLab CLI opcional).
 2. Garante que você está num repositório git — se não estiver, pergunta o
    nome do diretório a criar e o endereço SSH de um repositório **já
@@ -62,8 +64,28 @@ contexto arquitetural.
 
 `forge` nunca faz `git push` — os commits ficam a seu critério.
 
-Os comandos de condução do fluxo SDD (criação/refinamento de specs a partir
-do `FORGE.md`, via Claude Code) serão adicionados nas próximas iterações.
+### `forge spec create`
+
+Cria uma nova especificação de funcionalidade a partir de uma entrevista de
+**negócio** conduzida pelo Claude Code (nunca perguntas técnicas):
+
+1. Pergunta o tipo da especificação (Feature / Fix / Performance /
+   Documentação), o nome, o **slug** (obrigatório, usado como nome do
+   diretório) e uma descrição livre da funcionalidade.
+2. Se houver um `FORGE.md` no repositório, seu conteúdo entra como contexto
+   extra da entrevista (se não houver, a entrevista segue sem ele, só
+   avisando).
+3. O Claude conduz a entrevista uma pergunta de cada vez, mostrando a cada
+   rodada quantas perguntas ainda faltam (estimativa, pode mudar). Ela
+   continua automaticamente — para encerrar antes, pressione **ESC** a
+   qualquer momento e a especificação é gerada com o que já foi conversado.
+   Como garantia extra, há um teto de 8 perguntas: passado esse limite, a
+   entrevista encerra sozinha.
+4. Ao final, o Claude sintetiza a especificação de negócio em Markdown, e o
+   `forge` grava em `specs/<slug>/spec.md`.
+
+Comandos de refinamento de specs existentes e de manutenção contínua do
+`FORGE.md` serão adicionados nas próximas iterações.
 
 ## Desenvolvimento
 

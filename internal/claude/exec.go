@@ -71,11 +71,42 @@ func RunWithPrompt(prompt string) error {
 	return Run(prompt)
 }
 
-// Generate roda `claude -p` em modo não-interativo, enviando prompt via
-// stdin (evita limites de tamanho de argumento de linha de comando), e
-// retorna o texto de resposta.
+// Generate roda `claude -p` em modo não-interativo, sem continuidade de
+// sessão e sem saída estruturada, retornando só o texto de resposta. É
+// um atalho para uma Converse() de uma chamada só.
 func Generate(prompt string) (string, error) {
-	cmd := exec.Command(binaryName, "-p")
+	msg, err := Converse(prompt, "", "")
+	if err != nil {
+		return "", err
+	}
+	return msg.Text, nil
+}
+
+// Message é o resultado de uma chamada não-interativa ao Claude Code.
+type Message struct {
+	Text      string
+	SessionID string
+	// Structured é a saída estruturada (resp.structured_output), presente
+	// só quando um jsonSchema foi passado a Converse.
+	Structured json.RawMessage
+}
+
+// Converse envia prompt ao Claude Code via `claude -p --output-format
+// json`, enviando o prompt via stdin (evita limites de tamanho de
+// argumento de linha de comando). Se sessionID não for vazio, continua
+// essa conversa (--resume); caso contrário, inicia uma nova. Se
+// jsonSchema não for vazio, pede saída estruturada validada por esse
+// schema (via --json-schema), disponível em Message.Structured.
+func Converse(prompt, sessionID, jsonSchema string) (*Message, error) {
+	args := []string{"-p", "--output-format", "json"}
+	if sessionID != "" {
+		args = append(args, "--resume", sessionID)
+	}
+	if jsonSchema != "" {
+		args = append(args, "--json-schema", jsonSchema)
+	}
+
+	cmd := exec.Command(binaryName, args...)
 	cmd.Stdin = strings.NewReader(prompt)
 
 	var stderr bytes.Buffer
@@ -83,7 +114,25 @@ func Generate(prompt string) (string, error) {
 
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("gerando conteúdo via %q: %w (%s)", binaryName, err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("conversando via %q: %w (%s)", binaryName, err, strings.TrimSpace(stderr.String()))
 	}
-	return strings.TrimSpace(string(out)), nil
+
+	var resp struct {
+		Result           string          `json:"result"`
+		SessionID        string          `json:"session_id"`
+		IsError          bool            `json:"is_error"`
+		StructuredOutput json.RawMessage `json:"structured_output"`
+	}
+	if err := json.Unmarshal(out, &resp); err != nil {
+		return nil, fmt.Errorf("interpretando resposta de %q: %w", binaryName, err)
+	}
+	if resp.IsError {
+		return nil, fmt.Errorf("%q retornou erro: %s", binaryName, resp.Result)
+	}
+
+	return &Message{
+		Text:       strings.TrimSpace(resp.Result),
+		SessionID:  resp.SessionID,
+		Structured: resp.StructuredOutput,
+	}, nil
 }
