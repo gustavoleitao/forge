@@ -35,27 +35,6 @@ func promptSpecType() (string, error) {
 	return value, nil
 }
 
-// promptSlug pergunta um slug (usado como nome do diretório da spec),
-// normalizando via slugify e rejeitando entradas que fiquem vazias
-// depois de normalizadas.
-func promptSlug(title string) (string, error) {
-	var value string
-	field := huh.NewInput().
-		Title(title).
-		Validate(func(s string) error {
-			if slugify(s) == "" {
-				return fmt.Errorf("informe um slug válido (letras, números e hífen)")
-			}
-			return nil
-		}).
-		Value(&value)
-
-	if err := field.Run(); err != nil {
-		return "", fmt.Errorf("lendo slug: %w", err)
-	}
-	return slugify(value), nil
-}
-
 // promptInterviewAnswer pergunta a resposta do usuário durante a
 // entrevista de negócio. ESC (além do ctrl+c padrão) encerra a
 // entrevista ali mesmo — aborted vem true nesse caso, e answer/err não

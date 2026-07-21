@@ -75,7 +75,7 @@ func RunWithPrompt(prompt string) error {
 // sessão e sem saída estruturada, retornando só o texto de resposta. É
 // um atalho para uma Converse() de uma chamada só.
 func Generate(prompt string) (string, error) {
-	msg, err := Converse(prompt, "", "")
+	msg, err := Converse(prompt, ConverseOptions{})
 	if err != nil {
 		return "", err
 	}
@@ -87,23 +87,45 @@ type Message struct {
 	Text      string
 	SessionID string
 	// Structured é a saída estruturada (resp.structured_output), presente
-	// só quando um jsonSchema foi passado a Converse.
+	// só quando um JSONSchema foi passado a Converse.
 	Structured json.RawMessage
+}
+
+// ConverseOptions controla uma chamada a Converse.
+type ConverseOptions struct {
+	// SessionID, se não vazio, continua essa conversa (--resume) em vez
+	// de iniciar uma nova.
+	SessionID string
+	// JSONSchema, se não vazio, pede saída estruturada validada por esse
+	// schema (--json-schema), disponível em Message.Structured.
+	JSONSchema string
+	// AddDirs concede acesso de ferramentas a diretórios adicionais
+	// (--add-dir, repetível) — ex.: repositórios de módulos em pastas
+	// irmãs, fora do diretório atual.
+	AddDirs []string
+	// PermissionMode define o modo de permissão da sessão
+	// (--permission-mode; ex.: "plan" para exploração só-leitura).
+	// Vazio usa o padrão do Claude Code.
+	PermissionMode string
 }
 
 // Converse envia prompt ao Claude Code via `claude -p --output-format
 // json`, enviando o prompt via stdin (evita limites de tamanho de
-// argumento de linha de comando). Se sessionID não for vazio, continua
-// essa conversa (--resume); caso contrário, inicia uma nova. Se
-// jsonSchema não for vazio, pede saída estruturada validada por esse
-// schema (via --json-schema), disponível em Message.Structured.
-func Converse(prompt, sessionID, jsonSchema string) (*Message, error) {
+// argumento de linha de comando). Ver ConverseOptions para os
+// comportamentos configuráveis.
+func Converse(prompt string, opts ConverseOptions) (*Message, error) {
 	args := []string{"-p", "--output-format", "json"}
-	if sessionID != "" {
-		args = append(args, "--resume", sessionID)
+	if opts.SessionID != "" {
+		args = append(args, "--resume", opts.SessionID)
 	}
-	if jsonSchema != "" {
-		args = append(args, "--json-schema", jsonSchema)
+	if opts.JSONSchema != "" {
+		args = append(args, "--json-schema", opts.JSONSchema)
+	}
+	for _, dir := range opts.AddDirs {
+		args = append(args, "--add-dir", dir)
+	}
+	if opts.PermissionMode != "" {
+		args = append(args, "--permission-mode", opts.PermissionMode)
 	}
 
 	cmd := exec.Command(binaryName, args...)

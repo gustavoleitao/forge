@@ -20,25 +20,42 @@ mudanças no sistema (convenções, tecnologias, integrações, etc.).
 Estruture a resposta com uma seção por módulo. Responda APENAS com o
 conteúdo Markdown do FORGE.md — sem nenhum texto antes ou depois.`
 
-// generateForgeMD clona (se necessário) cada módulo de cfg na pasta irmã
-// do diretório atual, lê o CLAUDE.md/AGENTS.md de cada um, e usa o Claude
-// Code para sintetizar ./FORGE.md a partir deles.
-func generateForgeMD(cfg *config.Config) error {
-	var prompt strings.Builder
-	prompt.WriteString(forgeMDGenerationInstructions)
-	prompt.WriteString("\n\n")
-
-	for _, m := range cfg.Modules {
+// ensureModuleClones garante que cada módulo em modules está clonado na
+// pasta irmã do diretório atual (../<nome>), clonando via SSH os que
+// ainda não existirem localmente. Retorna os caminhos locais, na mesma
+// ordem de modules.
+func ensureModuleClones(modules []config.Module) ([]string, error) {
+	dirs := make([]string, 0, len(modules))
+	for _, m := range modules {
 		dir := filepath.Join("..", m.Name)
 
 		if _, err := os.Stat(dir); os.IsNotExist(err) {
 			fmt.Printf("Clonando módulo %q em %s...\n", m.Name, dir)
 			if err := gitCloneSSH(m.SSH, dir); err != nil {
-				return err
+				return nil, err
 			}
 		}
 
-		content, sourceFile, err := readModuleContext(dir)
+		dirs = append(dirs, dir)
+	}
+	return dirs, nil
+}
+
+// generateForgeMD clona (se necessário) cada módulo de cfg na pasta irmã
+// do diretório atual, lê o CLAUDE.md/AGENTS.md de cada um, e usa o Claude
+// Code para sintetizar ./FORGE.md a partir deles.
+func generateForgeMD(cfg *config.Config) error {
+	dirs, err := ensureModuleClones(cfg.Modules)
+	if err != nil {
+		return err
+	}
+
+	var prompt strings.Builder
+	prompt.WriteString(forgeMDGenerationInstructions)
+	prompt.WriteString("\n\n")
+
+	for i, m := range cfg.Modules {
+		content, sourceFile, err := readModuleContext(dirs[i])
 		if err != nil {
 			return err
 		}

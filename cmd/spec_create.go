@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,20 +12,6 @@ import (
 	"github.com/gustavoleitao/forge/internal/claude"
 )
 
-// maxInterviewQuestions é o teto de perguntas da entrevista: garante que
-// ela sempre termina, mesmo que o Claude nunca marque done=true por
-// conta própria.
-const maxInterviewQuestions = 8
-
-const interviewSchema = `{"type":"object","properties":{"done":{"type":"boolean"},"question":{"type":"string"},"estimated_remaining":{"type":"integer"}},"required":["done","question","estimated_remaining"]}`
-
-// interviewTurn é a saída estruturada de uma rodada da entrevista.
-type interviewTurn struct {
-	Done               bool   `json:"done"`
-	Question           string `json:"question"`
-	EstimatedRemaining int    `json:"estimated_remaining"`
-}
-
 var specTypeLabels = map[string]string{
 	specTypeFeature:       "Feature",
 	specTypeFix:           "Fix",
@@ -35,13 +20,50 @@ var specTypeLabels = map[string]string{
 }
 
 var specCreateCmd = &cobra.Command{
-	Use:   "create",
+	Use:   "create <slug>",
 	Short: "Cria uma nova especificação de funcionalidade, via entrevista de negócio com o Claude Code",
+	Args: func(cmd *cobra.Command, args []string) error {
+		if len(args) != 1 {
+			return fmt.Errorf("informe o slug da especificação: forge spec create <slug>")
+		}
+		return nil
+	},
 	RunE: func(cmd *cobra.Command, args []string) error {
+		slug := slugify(args[0])
+		if slug == "" {
+			return fmt.Errorf("slug inválido: %q — use letras, números e hífen", args[0])
+		}
+
+		priorDecisions, readErr := os.ReadFile(specDecisionsFilePath(slug))
+		if readErr != nil {
+			priorDecisions = nil
+		}
+
+		if _, err := os.Stat(specFilePath(slug)); err == nil {
+			fmt.Printf("%s já existe.\n", specFilePath(slug))
+			if len(priorDecisions) > 0 {
+				fmt.Println("Decisões de uma sessão anterior serão usadas como contexto — o Claude só vai perguntar o que ainda faltar.")
+			}
+			cont, err := promptConfirm("Continuar e atualizar?")
+			if err != nil {
+				return err
+			}
+			if !cont {
+				return fmt.Errorf("operação cancelada")
+			}
+		} else if len(priorDecisions) > 0 {
+			fmt.Println("Retomando a partir de decisões de uma sessão anterior (interrompida antes de gerar spec.md).")
+		}
+
+		fmt.Println("Verificando dependências...")
+
 		claudeCheck := checkClaude()
+		printDepCheck(claudeCheck)
 		if !claudeCheck.ok {
 			return fmt.Errorf("Claude Code é obrigatório para o forge spec create — %s", claudeCheck.hint)
 		}
+
+		fmt.Println()
 
 		specType, err := promptSpecType()
 		if err != nil {
@@ -49,11 +71,6 @@ var specCreateCmd = &cobra.Command{
 		}
 
 		name, err := promptText("Nome da funcionalidade")
-		if err != nil {
-			return err
-		}
-
-		slug, err := promptSlug("Slug da especificação (ex.: notificacao-pedido-aprovado)")
 		if err != nil {
 			return err
 		}
@@ -72,58 +89,16 @@ var specCreateCmd = &cobra.Command{
 		fmt.Println()
 		fmt.Println("Conversando com o Claude Code para entender melhor a demanda...")
 
-		msg, err := claude.Converse(buildInterviewPrompt(specType, name, description, string(forgeMD)), "", interviewSchema)
+		prompt := buildInterviewPrompt(specType, name, description, string(forgeMD), string(priorDecisions))
+		msg, err := interviewLoop(prompt, claude.ConverseOptions{}, specDecisionsFilePath(slug))
 		if err != nil {
 			return err
-		}
-		turn, err := parseInterviewTurn(msg)
-		if err != nil {
-			return err
-		}
-
-		count := 0
-		aborted := false
-		for !turn.Done && count < maxInterviewQuestions {
-			count++
-			fmt.Println()
-			fmt.Printf("Pergunta %d (~%d restante(s) estimada(s))\n\n", count, turn.EstimatedRemaining)
-			fmt.Println(turn.Question)
-
-			answer, escaped, err := promptInterviewAnswer("Sua resposta")
-			if err != nil {
-				return err
-			}
-			if escaped {
-				aborted = true
-				break
-			}
-
-			fmt.Println()
-			fmt.Println("Enviando resposta e aguardando a próxima pergunta do Claude...")
-
-			msg, err = claude.Converse(answer, msg.SessionID, interviewSchema)
-			if err != nil {
-				return err
-			}
-			turn, err = parseInterviewTurn(msg)
-			if err != nil {
-				return err
-			}
-		}
-
-		switch {
-		case aborted:
-			fmt.Println()
-			fmt.Println("Entrevista encerrada por você — seguindo com o que já foi conversado.")
-		case !turn.Done && count >= maxInterviewQuestions:
-			fmt.Println()
-			fmt.Println("Limite de perguntas atingido — encerrando a entrevista automaticamente.")
 		}
 
 		fmt.Println()
 		fmt.Println("Escrevendo a especificação...")
 
-		final, err := claude.Converse(finalSpecPrompt, msg.SessionID, "")
+		final, err := claude.Converse(finalSpecPrompt, claude.ConverseOptions{SessionID: msg.SessionID})
 		if err != nil {
 			return err
 		}
@@ -135,6 +110,7 @@ var specCreateCmd = &cobra.Command{
 		}
 
 		fmt.Printf("Especificação salva em %s\n", path)
+		fmt.Printf("Decisões da entrevista salvas em %s\n", specDecisionsFilePath(slug))
 		return nil
 	},
 }
@@ -148,7 +124,10 @@ conversa. Responda APENAS com o conteúdo Markdown do corpo — sem nenhum
 texto antes ou depois.`
 
 // buildInterviewPrompt monta o prompt inicial da entrevista de negócio.
-func buildInterviewPrompt(specType, name, description, forgeMD string) string {
+// priorDecisions, se não vazio, são decisões já registradas numa sessão
+// anterior (specs/<slug>/spec-decisions.md) — instrui o Claude a avaliar
+// se elas já bastam antes de fazer qualquer pergunta nova.
+func buildInterviewPrompt(specType, name, description, forgeMD, priorDecisions string) string {
 	var b strings.Builder
 
 	b.WriteString("Você vai conduzir uma entrevista curta para entender a fundo, do ponto de\n")
@@ -165,6 +144,15 @@ func buildInterviewPrompt(specType, name, description, forgeMD string) string {
 	b.WriteString("  público-alvo, valor gerado, critério de sucesso), prefira concluir a\n")
 	b.WriteString("  marcar done=true em vez de fazer mais uma pergunta.\n\n")
 
+	if priorDecisions != "" {
+		b.WriteString("Decisões já registradas numa sessão anterior:\n\n")
+		b.WriteString(priorDecisions)
+		b.WriteString("\n\nSe essas decisões já cobrem tudo que é necessário para escrever a\n")
+		b.WriteString("especificação, responda done=true imediatamente, sem perguntar nada.\n")
+		b.WriteString("Caso contrário, pergunte SOMENTE sobre o que ainda estiver faltando ou\n")
+		b.WriteString("pouco claro — não repita perguntas já respondidas acima.\n\n")
+	}
+
 	if forgeMD != "" {
 		b.WriteString("Contexto do sistema (FORGE.md):\n\n")
 		b.WriteString(forgeMD)
@@ -180,35 +168,25 @@ func buildInterviewPrompt(specType, name, description, forgeMD string) string {
 	return b.String()
 }
 
-// parseInterviewTurn interpreta a saída estruturada de uma rodada da
-// entrevista.
-func parseInterviewTurn(msg *claude.Message) (interviewTurn, error) {
-	var turn interviewTurn
-	if err := json.Unmarshal(msg.Structured, &turn); err != nil {
-		return interviewTurn{}, fmt.Errorf("interpretando resposta estruturada do Claude: %w", err)
-	}
-	return turn, nil
+// specFilePath retorna o caminho de specs/<slug>/spec.md.
+func specFilePath(slug string) string {
+	return filepath.Join("specs", slug, "spec.md")
+}
+
+// specDecisionsFilePath retorna o caminho de
+// specs/<slug>/spec-decisions.md.
+func specDecisionsFilePath(slug string) string {
+	return filepath.Join("specs", slug, "spec-decisions.md")
 }
 
 // writeSpecFile grava a especificação em specs/<slug>/spec.md, criando o
-// diretório se necessário. Pergunta antes de sobrescrever um arquivo já
-// existente.
+// diretório se necessário. Assume que a ausência do arquivo já foi
+// checada antes (ver checagem no início do RunE).
 func writeSpecFile(specType, name, slug, body string) (string, error) {
-	specDir := filepath.Join("specs", slug)
-	specPath := filepath.Join(specDir, "spec.md")
+	specPath := specFilePath(slug)
 
-	if _, err := os.Stat(specPath); err == nil {
-		overwrite, err := promptConfirm(fmt.Sprintf("%s já existe. Sobrescrever?", specPath))
-		if err != nil {
-			return "", err
-		}
-		if !overwrite {
-			return "", fmt.Errorf("operação cancelada")
-		}
-	}
-
-	if err := os.MkdirAll(specDir, 0o755); err != nil {
-		return "", fmt.Errorf("criando %s: %w", specDir, err)
+	if err := os.MkdirAll(filepath.Dir(specPath), 0o755); err != nil {
+		return "", fmt.Errorf("criando %s: %w", filepath.Dir(specPath), err)
 	}
 
 	header := fmt.Sprintf("# %s\n\n**Tipo:** %s\n**Criado em:** %s\n\n",
