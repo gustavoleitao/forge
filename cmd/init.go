@@ -65,6 +65,10 @@ var initCmd = &cobra.Command{
 		}
 		cfg.InitializedAt = time.Now().UTC().Format(time.RFC3339)
 
+		if err := configureGitLabTarget(cfg); err != nil {
+			return err
+		}
+
 		_, statErr := os.Stat("FORGE.md")
 		forgeMDExists := statErr == nil
 
@@ -130,6 +134,35 @@ var initCmd = &cobra.Command{
 		fmt.Println("FORGE.md pronto.")
 		return nil
 	},
+}
+
+// configureGitLabTarget pergunta (ou confirma a atualização d)o projeto
+// GitLab para onde `forge spec publish` vai publicar specs como issue.
+// Roda sempre, independente do restante do wizard de módulos/FORGE.md —
+// reconfigurar o alvo do GitLab não deveria forçar a regeneração do
+// FORGE.md.
+func configureGitLabTarget(cfg *config.Config) error {
+	configure := cfg.GitLab == nil
+	if cfg.GitLab != nil {
+		fmt.Printf("Projeto GitLab configurado para publicar specs: %s\n", cfg.GitLab.Project)
+		var err error
+		configure, err = promptConfirm("Quer alterar o projeto GitLab configurado para publicar specs como issues?")
+		if err != nil {
+			return err
+		}
+	}
+
+	if !configure {
+		return nil
+	}
+
+	project, err := promptGitLabProject("Projeto GitLab para publicar specs como issues (ex.: grupo/projeto)")
+	if err != nil {
+		return err
+	}
+
+	cfg.GitLab = &config.GitLabConfig{Project: project}
+	return config.Save(cfg)
 }
 
 // isGitRepo reporta se dir está dentro de uma árvore de trabalho git.

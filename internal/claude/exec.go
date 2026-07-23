@@ -54,11 +54,19 @@ func Auth() (*AuthStatus, error) {
 // Run invoca `claude` de forma interativa, herdando stdin/stdout/stderr do
 // processo atual, para que o usuário converse diretamente com o Claude Code.
 func Run(args ...string) error {
+	return RunIn("", args...)
+}
+
+// RunIn é como Run, mas roda claude com dir como diretório de trabalho do
+// processo — usado para rodar uma sessão interativa dentro do clone de um
+// módulo, em vez do diretório atual do forge. dir vazio equivale a Run.
+func RunIn(dir string, args ...string) error {
 	if !Available() {
 		return fmt.Errorf("binário %q não encontrado no PATH — instale o Claude Code (https://claude.com/claude-code) antes de usar o forge", binaryName)
 	}
 
 	cmd := exec.Command(binaryName, args...)
+	cmd.Dir = dir
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -104,9 +112,14 @@ type ConverseOptions struct {
 	// irmãs, fora do diretório atual.
 	AddDirs []string
 	// PermissionMode define o modo de permissão da sessão
-	// (--permission-mode; ex.: "plan" para exploração só-leitura).
+	// (--permission-mode; ex.: "plan" para exploração só-leitura,
+	// "acceptEdits" para aplicar edições sem confirmação interativa).
 	// Vazio usa o padrão do Claude Code.
 	PermissionMode string
+	// Dir é o diretório de trabalho do processo claude — ex.: o clone de
+	// um módulo, quando a sessão precisa editar arquivos ali em vez de no
+	// diretório atual do forge. Vazio usa o cwd atual do processo forge.
+	Dir string
 }
 
 // Converse envia prompt ao Claude Code via `claude -p --output-format
@@ -129,6 +142,7 @@ func Converse(prompt string, opts ConverseOptions) (*Message, error) {
 	}
 
 	cmd := exec.Command(binaryName, args...)
+	cmd.Dir = opts.Dir
 	cmd.Stdin = strings.NewReader(prompt)
 
 	var stderr bytes.Buffer

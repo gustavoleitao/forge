@@ -38,8 +38,8 @@ func checkClaude() depCheck {
 }
 
 // checkGitLab verifica se o GitLab CLI está instalado e autenticado.
-// É opcional: só será necessário se o usuário optar por publicar as specs
-// como issues do GitLab (configurável em uma versão futura do forge init).
+// É opcional para a maioria dos comandos: só é obrigatório para o `forge
+// spec publish`, que publica specs como issues do GitLab.
 func checkGitLab() depCheck {
 	d := depCheck{name: "GitLab CLI (glab)", required: false}
 

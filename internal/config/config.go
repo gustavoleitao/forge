@@ -17,8 +17,9 @@ const (
 )
 
 type Config struct {
-	InitializedAt string   `yaml:"initialized_at,omitempty"`
-	Modules       []Module `yaml:"modules,omitempty"`
+	InitializedAt string        `yaml:"initialized_at,omitempty"`
+	Modules       []Module      `yaml:"modules,omitempty"`
+	GitLab        *GitLabConfig `yaml:"gitlab,omitempty"`
 }
 
 // Module é um dos módulos que compõem o sistema, cada um em seu próprio
@@ -26,6 +27,17 @@ type Config struct {
 type Module struct {
 	Name string `yaml:"name"`
 	SSH  string `yaml:"ssh"`
+}
+
+// GitLabConfig guarda o projeto GitLab para onde specs são publicadas como
+// issue (forge spec publish). Um board de GRUPO agrega automaticamente as
+// issues de todos os projetos daquele grupo — então um único projeto fixo
+// aqui já cobre tanto board de projeto quanto de grupo, sem precisar de um
+// campo separado de "tipo de alvo".
+type GitLabConfig struct {
+	// Project é o caminho do projeto GitLab, ex.: "meu-grupo/specs" ou
+	// "meu-grupo/subgrupo/specs".
+	Project string `yaml:"project"`
 }
 
 // UpsertModule adiciona m, ou substitui um módulo existente com o mesmo
