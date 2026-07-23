@@ -1,22 +1,22 @@
 # forge
 
-`forge` é um CLI que conduz a criação de especificações de sistema seguindo
-a metodologia **SDD (Spec-Driven Development)**, com apoio de IA.
+`forge` is a CLI that guides the creation of system specifications following
+the **SDD (Spec-Driven Development)** methodology, with AI support.
 
-Em vez de embutir sua própria integração com um modelo, o `forge` orquestra o
-**[Claude Code](https://claude.com/claude-code)**, já instalado no seu
-terminal: ele lê o `CLAUDE.md`/`AGENTS.md` de cada módulo do sistema e usa o
-Claude Code para sintetizar o contexto arquitetural global (`FORGE.md`). Em
-iterações futuras, esse mesmo `FORGE.md` vai ser a base para conduzir a
-criação de especificações.
+Instead of embedding its own model integration, `forge` orchestrates
+**[Claude Code](https://claude.com/claude-code)**, already installed in your
+terminal: it reads each module's `CLAUDE.md`/`AGENTS.md` and uses Claude Code
+to synthesize the global architectural context (`FORGE.md`). In future
+iterations, that same `FORGE.md` will be the foundation for driving the
+creation of specifications.
 
-## Pré-requisitos
+## Requirements
 
-- [Claude Code](https://claude.com/claude-code) instalado e disponível no `PATH` (`claude`) — obrigatório.
-- [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`), instalado e autenticado (`glab auth login`) — opcional (usado hoje só para checagem informativa de status).
-- `git` disponível no `PATH` — usado para clonar repositórios e detectar se você já está num.
+- [Claude Code](https://claude.com/claude-code) installed and available on `PATH` (`claude`) — required.
+- [GitLab CLI](https://gitlab.com/gitlab-org/cli) (`glab`), installed and authenticated (`glab auth login`) — optional for most commands, but **required for `forge spec publish`** (it's what creates/updates the issue).
+- `git` available on `PATH` — used to clone repositories and detect whether you're already inside one.
 
-## Instalação
+## Installation
 
 Via Homebrew:
 
@@ -24,150 +24,210 @@ Via Homebrew:
 brew install gustavoleitao/tap/forge
 ```
 
-Via script de instalação (baixa o binário da última release):
+Via install script (downloads the latest release binary):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/gustavoleitao/forge/main/install.sh | sh
 ```
 
-## Uso
+## Usage
 
 ```sh
-forge init                 # prepara o diretório atual para operar com o forge
-forge spec create <slug>   # cria uma nova especificação, via entrevista de negócio com o Claude Code
-forge spec design <slug>   # produz o design técnico (design.md: contratos, APIs, mensagens), via entrevista com o responsável técnico
-forge spec plan <slug>     # produz o plano de implementação (plan.md: arquivos, classes, métodos), via entrevista com o responsável técnico
-forge version              # exibe a versão instalada
+forge init                    # prepares the current directory to work with forge
+forge spec create <slug>      # creates a new specification, via a business interview with Claude Code
+forge spec design <slug>      # produces the technical design (design.md: contracts, APIs, messages), via an interview with the tech lead
+forge spec plan <slug>        # produces the implementation plan (plan.md: files, classes, methods), via an interview with the tech lead
+forge spec publish <slug>     # publishes spec.md + design.md as an issue on the GitLab project configured in forge init
+forge spec implement <slug>   # executes plan.md, spawning a Claude Code subagent per affected module
+forge version                 # prints the installed version
 ```
 
 ### `forge init`
 
-1. Verifica as dependências (Claude Code obrigatório; GitLab CLI opcional).
-2. Garante que você está num repositório git — se não estiver, pergunta o
-   nome do diretório a criar e o endereço SSH de um repositório **já
-   existente**, e clona (`git clone`). `forge` não cria repositórios remotos.
-3. Se o `FORGE.md` ainda não existe (ou você confirmar que quer atualizá-lo),
-   pergunta, um de cada vez, o nome e o endereço SSH de cada módulo do
-   sistema. Para cada módulo:
-   - Clona o repositório na **pasta irmã** do diretório atual (`../<nome>`) —
-     pula se a pasta já existir.
-   - Lê o `CLAUDE.md` do módulo (ou `AGENTS.md`, se não houver `CLAUDE.md`).
-     **Se nenhum dos dois existir, o processo para com erro** — sem essa
-     fonte não há como gerar o `FORGE.md`.
-4. Usa o Claude Code para sintetizar, a partir do conteúdo de todos os
-   `CLAUDE.md`/`AGENTS.md` lidos, o **`FORGE.md`**: uma seção por módulo com
-   descrição, funcionamento e aspectos relevantes para quem for planejar
-   mudanças no sistema. É a única fonte usada depois para planejar novas
-   especificações.
+1. Checks dependencies (Claude Code required; GitLab CLI optional).
+2. Ensures you're inside a git repository — if not, asks for the directory
+   name to create and the SSH URL of an **already-existing** repository,
+   and clones it (`git clone`). `forge` never creates remote repositories.
+3. Asks for the **GitLab project** specs should be published to as an issue
+   (used by `forge spec publish`) — if one is already configured, shows the
+   current value and asks whether to change it. A GitLab project always
+   belongs to a group, and a GROUP issue board automatically aggregates the
+   issues of every project under it — so a single project here already
+   covers both a project-level board and a group-level board. This step
+   doesn't require `glab` to be installed, only actually publishing does.
+4. If `FORGE.md` doesn't exist yet (or you confirm you want to update it),
+   asks, one at a time, for the name and SSH URL of each module in the
+   system. For each module:
+   - Clones the repository into the **sibling directory** of the current
+     one (`../<name>`) — skipped if the directory already exists.
+   - Reads the module's `CLAUDE.md` (or `AGENTS.md`, if there's no
+     `CLAUDE.md`). **If neither exists, the process stops with an error** —
+     without that source there's no way to generate `FORGE.md`.
+5. Uses Claude Code to synthesize, from the content of every
+   `CLAUDE.md`/`AGENTS.md` read, the **`FORGE.md`**: one section per module
+   with a description, how it works, and aspects relevant to whoever plans
+   changes to the system. It's the only source used afterward to plan new
+   specifications.
 
-`.forge/config.yaml` e `FORGE.md` são conteúdo real do projeto — devem ser
-**commitados**, não ignorados, para que o time inteiro compartilhe o mesmo
-contexto arquitetural.
+`.forge/config.yaml` and `FORGE.md` are real project content — they should
+be **committed**, not ignored, so the whole team shares the same
+architectural context.
 
-`forge` nunca faz `git push` — os commits ficam a seu critério.
+`forge` never runs `git push` — commits are entirely up to you.
 
 ### `forge spec create`
 
-Cria uma nova especificação de funcionalidade a partir de uma entrevista de
-**negócio** conduzida pelo Claude Code (nunca perguntas técnicas):
+Creates a new feature specification from a **business** interview conducted
+by Claude Code (never technical questions):
 
-1. O **slug** é passado como argumento (`forge spec create <slug>`) — não é
-   perguntado. Em seguida, pergunta o tipo da especificação (Feature / Fix /
-   Performance / Documentação), o nome e uma descrição livre da
-   funcionalidade.
-2. Se houver um `FORGE.md` no repositório, seu conteúdo entra como contexto
-   extra da entrevista (se não houver, a entrevista segue sem ele, só
-   avisando).
-3. O Claude conduz a entrevista uma pergunta de cada vez, mostrando a cada
-   rodada quantas perguntas ainda faltam (estimativa, pode mudar). Ela
-   continua automaticamente — para encerrar antes, pressione **ESC** a
-   qualquer momento e a especificação é gerada com o que já foi conversado.
-   Como garantia extra, há um teto de 8 perguntas: passado esse limite, a
-   entrevista encerra sozinha.
-4. Ao final, o Claude sintetiza a especificação de negócio em Markdown, e o
-   `forge` grava em `specs/<slug>/spec.md`.
-5. Cada pergunta e resposta da entrevista é gravada, na hora, em
+1. The **slug** is passed as an argument (`forge spec create <slug>`) — it's
+   not asked for. It then asks for the specification type (Feature / Fix /
+   Performance / Documentation), the name, and a free-text description of
+   the feature.
+2. If there's a `FORGE.md` in the repository, its content is added as extra
+   context for the interview (if there isn't one, the interview proceeds
+   without it, just with a heads-up).
+3. Claude conducts the interview one question at a time, showing at each
+   round how many questions are estimated to remain (an estimate, subject to
+   change). It continues automatically — to end it early, press **ESC** at
+   any point and the specification is generated from what's been discussed
+   so far. As an extra safeguard, there's a cap of 8 questions: past that
+   limit, the interview ends on its own.
+4. At the end, Claude synthesizes the business specification in Markdown,
+   and `forge` writes it to `specs/<slug>/spec.md`.
+5. Each interview question and answer is recorded, on the spot, in
    `specs/<slug>/spec-decisions.md`.
 
-**Rodar de novo no mesmo slug** é suportado: se `spec-decisions.md` já
-existir, essas decisões entram como contexto, e é o próprio Claude quem
-avalia se já bastam (regenera `spec.md` sem perguntar nada) ou se ainda
-falta algo (pergunta só o que faltar, sem repetir o que já foi respondido).
-Se `spec.md` já existir, o `forge` avisa e pede confirmação antes de
-atualizá-lo.
+**Running it again for the same slug** is supported: if `spec-decisions.md`
+already exists, those decisions become context, and Claude itself decides
+whether they're already enough (regenerating `spec.md` without asking
+anything) or whether something's still missing (asking only about what's
+missing, without repeating what's already been answered). If `spec.md`
+already exists, `forge` warns you and asks for confirmation before updating
+it.
 
 ### `forge spec design`
 
-Produz o **design técnico** de uma especificação já criada — contratos,
-APIs e mensagens, por serviço afetado, sem entrar em arquivos, classes ou
-métodos — a partir de uma entrevista **técnica** com o responsável técnico:
+Produces the **technical design** of an already-created specification —
+contracts, APIs, and messages, per affected service, without getting into
+files, classes, or methods — from a **technical** interview with the tech
+lead:
 
-1. Exige que `specs/<slug>/spec.md` já exista (senão, erro pedindo para
-   rodar `forge spec create <slug>` primeiro).
-2. Clona (se necessário) todos os módulos listados no `.forge/config.yaml`
-   na pasta irmã do diretório atual, e concede ao Claude acesso de
-   **leitura** a eles (`--add-dir` + `--permission-mode plan` — o mesmo
-   "plan mode" do Claude Code, só exploração, nunca escrita).
-3. O Claude explora o código real dos módulos (`Read`/`Glob`/`Grep`) e
-   conduz a entrevista técnica uma pergunta de cada vez (APIs afetadas,
-   contratos de dados, mensagens/eventos, interfaces, integrações) — mesma
-   UX do `spec create` (progresso estimado, ESC encerra cedo, teto de 8
-   perguntas).
-4. Ao final, escreve `specs/<slug>/design.md`: uma seção por serviço
-   **afetado** (incluindo, se for o caso, a sugestão de um serviço novo),
-   com a interface **externa** de cada contrato de forma concreta — API
-   REST (rota + método + corpo), mensageria (fila/tópico + formato) ou
-   gRPC (serviço + schema). Não menciona arquivos, classes ou métodos —
-   isso fica para o `forge spec plan`.
-5. Cada pergunta e resposta da entrevista técnica é gravada, na hora, em
-   `specs/<slug>/design-decisions.md`.
+1. Requires `specs/<slug>/spec.md` to already exist (otherwise, an error
+   asking you to run `forge spec create <slug>` first).
+2. Clones (if needed) every module listed in `.forge/config.yaml` into the
+   sibling directory of the current one, and grants Claude **read** access
+   to them (`--add-dir` + `--permission-mode plan` — Claude Code's own "plan
+   mode", exploration only, never writing).
+3. Claude explores the modules' real code (`Read`/`Glob`/`Grep`) and
+   conducts the technical interview one question at a time (affected APIs,
+   data contracts, messages/events, interfaces, integrations) — same UX as
+   `spec create` (estimated progress, ESC ends it early, cap of 8
+   questions).
+4. At the end, it writes `specs/<slug>/design.md`: one section per
+   **affected** service (including, if applicable, a suggestion for a new
+   service), with the **external** interface of each contract described
+   concretely — REST API (route + method + body), messaging (queue/topic +
+   format), or gRPC (service + schema). It never mentions files, classes, or
+   methods — that's for `forge spec plan`.
+5. Each question and answer of the technical interview is recorded, on the
+   spot, in `specs/<slug>/design-decisions.md`.
 
-**Rodar de novo no mesmo slug** funciona igual ao `spec create`: decisões
-anteriores em `design-decisions.md` entram como contexto, o Claude avalia
-se já bastam ou se falta algo, e `design.md` é regenerado a partir de
-decisões antigas + novas. Se já existir, o `forge` avisa e pede confirmação
-antes de atualizá-lo.
+**Running it again for the same slug** works just like `spec create`:
+previous decisions in `design-decisions.md` become context, Claude decides
+whether they're already enough or something's missing, and `design.md` is
+regenerated from old + new decisions. If it already exists, `forge` warns
+you and asks for confirmation before updating it.
 
 ### `forge spec plan`
 
-Produz o **plano de implementação** de um design técnico já criado — os
-arquivos, classes e métodos envolvidos, por serviço afetado — a partir de
-uma entrevista **técnica** com o responsável técnico:
+Produces the **implementation plan** of an already-created technical design
+— the files, classes, and methods involved, per affected service — from a
+**technical** interview with the tech lead:
 
-1. Exige que `specs/<slug>/design.md` já exista (senão, erro pedindo para
-   rodar `forge spec design <slug>` primeiro).
-2. Mesmo acesso de **leitura** aos módulos que o `spec design` (clona os
-   módulos do `.forge/config.yaml` na pasta irmã, `--add-dir` +
-   `--permission-mode plan`).
-3. O Claude explora o código real dos módulos e conduz sua própria
-   entrevista técnica uma pergunta de cada vez — agora no nível de
-   implementação (arquivos/classes/módulos a mexer, métodos/funções a
-   criar ou alterar, migrações, configuração), tomando os contratos do
-   `design.md` como fixos, não sujeitos a renegociação. Mesma UX dos
-   demais comandos (progresso estimado, ESC encerra cedo, teto de 8
-   perguntas).
-4. Ao final, escreve `specs/<slug>/plan.md`: uma seção por serviço
-   **afetado**, concreto, citando nomes reais de arquivos, classes e
-   métodos encontrados na exploração.
-5. Cada pergunta e resposta da entrevista é gravada, na hora, em
+1. Requires `specs/<slug>/design.md` to already exist (otherwise, an error
+   asking you to run `forge spec design <slug>` first).
+2. Same **read** access to the modules as `spec design` (clones the modules
+   from `.forge/config.yaml` into the sibling directory,
+   `--add-dir` + `--permission-mode plan`).
+3. Claude explores the modules' real code and conducts its own technical
+   interview one question at a time — now at the implementation level
+   (files/classes/modules to touch, methods/functions to create or change,
+   migrations, configuration), treating `design.md`'s contracts as fixed,
+   not up for renegotiation. Same UX as the other commands (estimated
+   progress, ESC ends it early, cap of 8 questions).
+4. At the end, it writes `specs/<slug>/plan.md`: one section per
+   **affected** service, concrete, citing real file, class, and method names
+   found during exploration.
+5. Each question and answer of the interview is recorded, on the spot, in
    `specs/<slug>/plan-decisions.md`.
 
-**Rodar de novo no mesmo slug** funciona igual aos demais comandos:
-decisões anteriores em `plan-decisions.md` entram como contexto, o Claude
-avalia se já bastam ou se falta algo, e `plan.md` é regenerado a partir de
-decisões antigas + novas. Se já existir, o `forge` avisa e pede
-confirmação antes de atualizá-lo.
+**Running it again for the same slug** works just like the other commands:
+previous decisions in `plan-decisions.md` become context, Claude decides
+whether they're already enough or something's missing, and `plan.md` is
+regenerated from old + new decisions. If it already exists, `forge` warns
+you and asks for confirmation before updating it.
 
-Um futuro `forge spec refine <slug>` vai cuidar de refinar o `spec.md`
-(negócio) em si — um comando distinto deste.
+### `forge spec publish`
 
-## Desenvolvimento
+Publishes the specification as a **GitLab issue**, in the project configured
+via `forge init`:
+
+1. Requires `specs/<slug>/spec.md` to already exist (otherwise, an error
+   asking you to run `forge spec create <slug>` first). `specs/<slug>/design.md`
+   is optional — if it doesn't exist yet, the issue goes out with just the
+   business part.
+2. Requires a configured GitLab project (`forge init`) and `glab`
+   installed/authenticated — unlike the other commands, this is
+   **required** here, not optional.
+3. Builds the issue title from `spec.md` (the `# <name>` heading at the top)
+   and the body from `spec.md` in full, followed — if `design.md` already
+   exists — by a **"Especificação técnica"** section with `design.md`'s
+   content. `plan.md` is **never** published: it's implementation material
+   for whoever picks up the issue afterward, not for the board.
+4. **Idempotent**: the first publish creates the issue; running it again
+   for the same slug **updates that same issue** (the IID/URL is saved in
+   `specs/<slug>/gitlab.yaml`) instead of creating another one.
+
+### `forge spec implement`
+
+Actually executes `plan.md` — the only `spec` command that edits real code
+— by spawning a Claude Code session per affected module:
+
+1. Requires `specs/<slug>/plan.md` to already exist (otherwise, an error
+   asking you to run `forge spec plan <slug>` first).
+2. Detects, via Claude, which modules configured in `.forge/config.yaml` are
+   affected by the plan; shows the list and asks for confirmation — if you
+   don't confirm (or nothing is detected), it falls back to a manual
+   selection among the configured modules.
+3. Orders the chosen modules by **dependency**: whenever possible, the
+   module the others depend on goes first (e.g., an API before the frontend
+   that consumes it), so that whatever depends on it already finds the
+   contract implemented for real.
+4. Asks for one final, explicit confirmation before any edit — this is a
+   real action, on real repositories.
+5. Runs the modules **sequentially**, never in parallel. By default, each
+   module opens a **real interactive** Claude Code session (the terminal is
+   handed off to it, exactly as if you ran `claude` yourself), with a
+   confirmation pause between one module and the next. The `--silent` flag
+   switches to a non-interactive mode with no pauses instead (the session
+   runs in the background, and only each module's final summary is shown).
+6. A per-module record is kept in `specs/<slug>/implement/<module-name>.md`.
+
+`forge` never commits or pushes during this process — the changes stay in
+each module's working tree for you to review (`git diff`) and decide what to
+do with them.
+
+A future `forge spec refine <slug>` will handle refining `spec.md` (the
+business spec) itself — a command distinct from this one.
+
+## Development
 
 ```sh
 go build ./...
 go run . version
 go run . init
 
-# build local multiplataforma sem publicar release
+# local multi-platform build without publishing a release
 goreleaser build --snapshot --clean
 ```
