@@ -12,6 +12,7 @@ import (
 
 	"github.com/gustavoleitao/forge/internal/claude"
 	"github.com/gustavoleitao/forge/internal/config"
+	"github.com/gustavoleitao/forge/prompts"
 )
 
 var specImplementCmd = &cobra.Command{
@@ -91,7 +92,10 @@ var specImplementCmd = &cobra.Command{
 
 		for i, m := range affected {
 			fmt.Println()
-			prompt := buildImplementPrompt(string(specBytes), string(designBytes), string(planBytes), m.Name)
+			prompt, err := buildImplementPrompt(string(specBytes), string(designBytes), string(planBytes), m.Name)
+			if err != nil {
+				return err
+			}
 
 			if specImplementSilent {
 				fmt.Printf("Implementando módulo %q... (pode levar alguns minutos)\n", m.Name)
@@ -174,17 +178,18 @@ func detectAffectedModules(planContent string, modules []config.Module) ([]confi
 		names[i] = m.Name
 	}
 
-	var b strings.Builder
-	b.WriteString("Abaixo está um plano de implementação técnico (plan.md) e a lista de\n")
-	b.WriteString("módulos que compõem o sistema. Responda quais desses módulos, pelo\n")
-	b.WriteString("nome EXATO como aparece na lista, são afetados pelo plano — ou seja,\n")
-	b.WriteString("têm uma seção própria de alterações nele. Não invente nomes fora da\n")
-	b.WriteString("lista.\n\n")
-	fmt.Fprintf(&b, "Módulos configurados: %s\n\n", strings.Join(names, ", "))
-	b.WriteString("Plano de implementação:\n\n")
-	b.WriteString(planContent)
+	prompt, err := prompts.Render(prompts.ImplementDetect, struct {
+		ModuleNames string
+		PlanContent string
+	}{
+		ModuleNames: strings.Join(names, ", "),
+		PlanContent: planContent,
+	})
+	if err != nil {
+		return nil, err
+	}
 
-	msg, err := claude.Converse(b.String(), claude.ConverseOptions{JSONSchema: affectedModulesSchema})
+	msg, err := claude.Converse(prompt, claude.ConverseOptions{JSONSchema: affectedModulesSchema})
 	if err != nil {
 		return nil, err
 	}
@@ -228,26 +233,20 @@ func orderModulesByDependency(planContent, designContent string, modules []confi
 		names[i] = m.Name
 	}
 
-	var b strings.Builder
-	b.WriteString("Abaixo estão o design técnico (design.md) e o plano de implementação\n")
-	b.WriteString("(plan.md) de uma mudança que afeta os módulos listados a seguir.\n")
-	b.WriteString("Determine a MELHOR ORDEM para implementá-los: sempre que possível, o\n")
-	b.WriteString("módulo do qual os outros dependem deve vir ANTES de quem depende dele\n")
-	b.WriteString("— ex.: se um módulo expõe uma API e outro a consome (ex.: backend e\n")
-	b.WriteString("frontend), implemente primeiro o que é consumido (a API), pra que o\n")
-	b.WriteString("consumidor já encontre o contrato pronto. Baseie-se nos contratos e\n")
-	b.WriteString("integrações descritos no design.md/plan.md para identificar quem\n")
-	b.WriteString("depende de quem. Se não houver dependência clara entre alguns\n")
-	b.WriteString("módulos, mantenha entre eles a ordem em que aparecem na lista abaixo.\n")
-	b.WriteString("Responda com TODOS os módulos da lista, sem omitir nenhum, cada nome\n")
-	b.WriteString("EXATO como aparece.\n\n")
-	fmt.Fprintf(&b, "Módulos a ordenar: %s\n\n", strings.Join(names, ", "))
-	b.WriteString("Design técnico (design.md):\n\n")
-	b.WriteString(designContent)
-	b.WriteString("\n\nPlano de implementação (plan.md):\n\n")
-	b.WriteString(planContent)
+	prompt, err := prompts.Render(prompts.ImplementOrder, struct {
+		ModuleNames   string
+		DesignContent string
+		PlanContent   string
+	}{
+		ModuleNames:   strings.Join(names, ", "),
+		DesignContent: designContent,
+		PlanContent:   planContent,
+	})
+	if err != nil {
+		return nil, err
+	}
 
-	msg, err := claude.Converse(b.String(), claude.ConverseOptions{JSONSchema: moduleOrderSchema})
+	msg, err := claude.Converse(prompt, claude.ConverseOptions{JSONSchema: moduleOrderSchema})
 	if err != nil {
 		return nil, err
 	}
@@ -282,36 +281,18 @@ func orderModulesByDependency(planContent, designContent string, modules []confi
 // moduleName: contexto completo (spec/design/plan inteiros, para o
 // subagente entender o panorama), com instrução explícita de implementar
 // só a seção daquele módulo.
-func buildImplementPrompt(specContent, designContent, planContent, moduleName string) string {
-	var b strings.Builder
-
-	fmt.Fprintf(&b, "Você é o subagente responsável por implementar, no módulo %q, a\n", moduleName)
-	b.WriteString("parte que lhe cabe do plano de implementação abaixo. Você está rodando\n")
-	b.WriteString("com o diretório de trabalho já dentro do repositório desse módulo —\n")
-	b.WriteString("edite e crie arquivos de verdade, aqui mesmo.\n\n")
-
-	b.WriteString("Regras importantes:\n")
-	fmt.Fprintf(&b, "- Implemente SOMENTE o que estiver descrito para o módulo %q. As\n", moduleName)
-	b.WriteString("  seções de outros módulos são responsabilidade de outro subagente,\n")
-	b.WriteString("  rodando isolado no repositório de cada um — ignore-as.\n")
-	b.WriteString("- Os contratos definidos no design.md e o plano em plan.md são um\n")
-	b.WriteString("  requisito fixo — não os questione, implemente-os.\n")
-	b.WriteString("- Inclua os testes descritos na subseção de testes do seu módulo.\n")
-	b.WriteString("- Módulos dos quais este depende (ex.: uma API que este consome) já\n")
-	b.WriteString("  podem ter sido implementados antes deste, nessa ordem, exatamente\n")
-	b.WriteString("  como descrito no plano — pode contar com os contratos deles já\n")
-	b.WriteString("  estarem prontos de verdade, não só no papel.\n")
-	b.WriteString("- Ao final, resuma em texto curto o que foi alterado/criado.\n\n")
-
-	b.WriteString("Especificação de negócio (spec.md):\n\n")
-	b.WriteString(specContent)
-	b.WriteString("\n\nDesign técnico (design.md):\n\n")
-	b.WriteString(designContent)
-	b.WriteString("\n\nPlano de implementação completo (plan.md):\n\n")
-	b.WriteString(planContent)
-	fmt.Fprintf(&b, "\n\nImplemente agora a parte do módulo %q.", moduleName)
-
-	return b.String()
+func buildImplementPrompt(specContent, designContent, planContent, moduleName string) (string, error) {
+	return prompts.Render(prompts.ImplementModule, struct {
+		ModuleName    string
+		SpecContent   string
+		DesignContent string
+		PlanContent   string
+	}{
+		ModuleName:    moduleName,
+		SpecContent:   specContent,
+		DesignContent: designContent,
+		PlanContent:   planContent,
+	})
 }
 
 // implementLogFilePath retorna o caminho de

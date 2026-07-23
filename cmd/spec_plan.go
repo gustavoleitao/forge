@@ -4,13 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/gustavoleitao/forge/internal/claude"
 	"github.com/gustavoleitao/forge/internal/config"
+	"github.com/gustavoleitao/forge/prompts"
 )
 
 var specPlanCmd = &cobra.Command{
@@ -87,7 +87,10 @@ var specPlanCmd = &cobra.Command{
 
 		fmt.Println("Conversando com o Claude Code para levantar o plano de implementação...")
 
-		prompt := buildPlanInterviewPrompt(string(designBytes), string(forgeMD), cfg.Modules, string(priorDecisions))
+		prompt, err := buildPlanInterviewPrompt(string(designBytes), string(forgeMD), cfg.Modules, string(priorDecisions))
+		if err != nil {
+			return err
+		}
 		msg, err := interviewLoop(prompt, opts, planDecisionsFilePath(slug))
 		if err != nil {
 			return err
@@ -96,9 +99,13 @@ var specPlanCmd = &cobra.Command{
 		fmt.Println()
 		fmt.Println("Escrevendo o plano de implementação...")
 
+		finalPrompt, err := prompts.Render(prompts.PlanFinal, nil)
+		if err != nil {
+			return err
+		}
 		finalOpts := opts
 		finalOpts.SessionID = msg.SessionID
-		final, err := claude.Converse(finalPlanPrompt, finalOpts)
+		final, err := claude.Converse(finalPrompt, finalOpts)
 		if err != nil {
 			return err
 		}
@@ -115,34 +122,6 @@ var specPlanCmd = &cobra.Command{
 	},
 }
 
-const finalPlanPrompt = `Com base em toda a conversa e na exploração do código acima, escreva o
-corpo de um plan.md: o plano de implementação técnico, organizado em
-uma seção por serviço/módulo AFETADO (só os que realmente precisam
-mudar — não liste módulos irrelevantes). Para cada serviço, seja
-específico e concreto (cite nomes reais de arquivos, endpoints, classes
-etc. quando encontrados na exploração, em vez de descrições genéricas):
-
-- Arquivos e/ou classes/módulos a serem criados ou alterados
-- Métodos/funções a serem criados ou alterados, com uma descrição breve
-  do que cada um faz
-- Como os contratos definidos no design.md (APIs, mensagens/eventos) se
-  encaixam na estrutura de código existente
-- Outros pontos de implementação relevantes (migrações, configuração, etc.)
-- Testes unitários a serem escritos (ou atualizados): SEMPRE inclua esta
-  subseção para todo serviço/módulo afetado, mesmo que as demais sejam
-  curtas — nunca a omita. O objetivo é cobrir o maior número de linhas
-  possível do código criado/alterado, e cobrir explicitamente cada regra
-  de negócio citada na especificação/design (casos de sucesso, de borda
-  e de erro). Descreva os cenários em termos de comportamento esperado
-  (entrada/situação → resultado esperado), não apenas nomes de função de
-  teste.
-
-Os contratos definidos no design.md são um requisito fixo — não os
-questione nem proponha alterá-los, só detalhe como implementá-los. Não
-repita um título de nível 1 nem o design técnico — isso já está em outro
-arquivo. Responda APENAS com o conteúdo Markdown do corpo — sem nenhum
-texto antes ou depois.`
-
 // buildPlanInterviewPrompt monta o prompt inicial da entrevista de
 // implementação: o design técnico já definido (contratos, APIs,
 // mensagens), o contexto do FORGE.md, e os módulos disponíveis para
@@ -150,65 +129,18 @@ texto antes ou depois.`
 // priorDecisions, se não vazio, são decisões já registradas numa sessão
 // anterior (specs/<slug>/plan-decisions.md) — instrui o Claude a avaliar
 // se elas já bastam antes de fazer qualquer pergunta nova.
-func buildPlanInterviewPrompt(designContent, forgeMD string, modules []config.Module, priorDecisions string) string {
-	var b strings.Builder
-
-	b.WriteString("Você vai conduzir uma entrevista técnica curta com o responsável técnico\n")
-	b.WriteString("para levantar o PLANO DE IMPLEMENTAÇÃO do design técnico abaixo — no\n")
-	b.WriteString("espírito do \"plan mode\": explore o código real dos módulos disponíveis\n")
-	b.WriteString("antes e durante a entrevista, para embasar suas perguntas em informações\n")
-	b.WriteString("reais do sistema (arquivos, classes, métodos, convenções), em vez de\n")
-	b.WriteString("perguntas genéricas.\n\n")
-
-	b.WriteString("Regras importantes:\n")
-	b.WriteString("- Você tem ferramentas de leitura (Read/Glob/Grep, sem escrita) nos\n")
-	b.WriteString("  módulos listados abaixo, cada um numa pasta irmã do diretório atual.\n")
-	b.WriteString("  Use-as para investigar antes de perguntar.\n")
-	b.WriteString("- O design técnico abaixo (contratos, APIs, mensagens/eventos) já está\n")
-	b.WriteString("  definido e é um requisito FIXO — não questione nem renegocie contratos.\n")
-	b.WriteString("  Vá direto à IMPLEMENTAÇÃO: em quais arquivos/classes/módulos mexer,\n")
-	b.WriteString("  quais métodos/funções criar ou alterar, migrações, configuração.\n")
-	b.WriteString("- Sempre que possível, formule a pergunta com opções explícitas (ex.:\n")
-	b.WriteString("  \"A) ...  B) ...  C) outra abordagem\"), incluindo sempre uma opção\n")
-	b.WriteString("  \"Claude decide\" (deixar a critério do Claude, sem detalhar) — em vez\n")
-	b.WriteString("  de perguntas totalmente abertas. Facilita uma resposta rápida do\n")
-	b.WriteString("  responsável técnico. Só deixe a pergunta aberta quando não houver um\n")
-	b.WriteString("  conjunto razoável de opções para oferecer.\n")
-	b.WriteString("- Faça UMA pergunta de cada vez, esperando a resposta antes da próxima.\n")
-	b.WriteString("- Em cada rodada, estime quantas perguntas ainda faltam depois dessa\n")
-	b.WriteString("  (pode mudar conforme as respostas).\n")
-	b.WriteString("- NÃO persiga detalhamento perfeito: depois de cobrir o essencial por\n")
-	b.WriteString("  serviço afetado, prefira concluir a marcar done=true em vez de fazer\n")
-	b.WriteString("  mais uma pergunta.\n\n")
-
-	if priorDecisions != "" {
-		b.WriteString("Decisões já registradas numa sessão anterior:\n\n")
-		b.WriteString(priorDecisions)
-		b.WriteString("\n\nSe essas decisões já cobrem tudo que é necessário para escrever o\n")
-		b.WriteString("plano, responda done=true imediatamente, sem perguntar nada. Caso\n")
-		b.WriteString("contrário, pergunte SOMENTE sobre o que ainda estiver faltando ou\n")
-		b.WriteString("pouco claro — não repita perguntas já respondidas acima.\n\n")
-	}
-
-	if len(modules) > 0 {
-		b.WriteString("Módulos disponíveis para exploração:\n")
-		for _, m := range modules {
-			fmt.Fprintf(&b, "- %s (../%s)\n", m.Name, m.Name)
-		}
-		b.WriteString("\n")
-	}
-
-	if forgeMD != "" {
-		b.WriteString("Contexto do sistema (FORGE.md):\n\n")
-		b.WriteString(forgeMD)
-		b.WriteString("\n\n")
-	}
-
-	b.WriteString("Design técnico já definido (design.md):\n\n")
-	b.WriteString(designContent)
-	b.WriteString("\n\nExplore o que for necessário e faça a primeira pergunta de implementação agora.")
-
-	return b.String()
+func buildPlanInterviewPrompt(designContent, forgeMD string, modules []config.Module, priorDecisions string) (string, error) {
+	return prompts.Render(prompts.PlanInterview, struct {
+		PriorDecisions string
+		Modules        []config.Module
+		ForgeMD        string
+		DesignContent  string
+	}{
+		PriorDecisions: priorDecisions,
+		Modules:        modules,
+		ForgeMD:        forgeMD,
+		DesignContent:  designContent,
+	})
 }
 
 // planFilePath retorna o caminho de specs/<slug>/plan.md.

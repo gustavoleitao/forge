@@ -4,12 +4,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/gustavoleitao/forge/internal/claude"
+	"github.com/gustavoleitao/forge/prompts"
 )
 
 var specTypeLabels = map[string]string{
@@ -89,7 +89,10 @@ var specCreateCmd = &cobra.Command{
 		fmt.Println()
 		fmt.Println("Conversando com o Claude Code para entender melhor a demanda...")
 
-		prompt := buildInterviewPrompt(specType, name, description, string(forgeMD), string(priorDecisions))
+		prompt, err := buildInterviewPrompt(specType, name, description, string(forgeMD), string(priorDecisions))
+		if err != nil {
+			return err
+		}
 		msg, err := interviewLoop(prompt, claude.ConverseOptions{}, specDecisionsFilePath(slug))
 		if err != nil {
 			return err
@@ -98,7 +101,11 @@ var specCreateCmd = &cobra.Command{
 		fmt.Println()
 		fmt.Println("Escrevendo a especificação...")
 
-		final, err := claude.Converse(finalSpecPrompt, claude.ConverseOptions{SessionID: msg.SessionID})
+		finalPrompt, err := prompts.Render(prompts.SpecFinal, nil)
+		if err != nil {
+			return err
+		}
+		final, err := claude.Converse(finalPrompt, claude.ConverseOptions{SessionID: msg.SessionID})
 		if err != nil {
 			return err
 		}
@@ -115,57 +122,24 @@ var specCreateCmd = &cobra.Command{
 	},
 }
 
-const finalSpecPrompt = `Com base em toda a conversa acima, escreva o corpo da especificação de
-negócio desta funcionalidade em Markdown. Não repita um título de nível 1
-nem o tipo/data — isso já é adicionado separadamente. Estruture com
-seções como contexto/problema, objetivo, critérios de aceite do ponto de
-vista de negócio, e qualquer outra informação relevante levantada na
-conversa. Responda APENAS com o conteúdo Markdown do corpo — sem nenhum
-texto antes ou depois.`
-
 // buildInterviewPrompt monta o prompt inicial da entrevista de negócio.
 // priorDecisions, se não vazio, são decisões já registradas numa sessão
 // anterior (specs/<slug>/spec-decisions.md) — instrui o Claude a avaliar
 // se elas já bastam antes de fazer qualquer pergunta nova.
-func buildInterviewPrompt(specType, name, description, forgeMD, priorDecisions string) string {
-	var b strings.Builder
-
-	b.WriteString("Você vai conduzir uma entrevista curta para entender a fundo, do ponto de\n")
-	b.WriteString("vista de NEGÓCIO, a demanda abaixo antes de uma especificação ser escrita.\n\n")
-	b.WriteString("Regras importantes:\n")
-	b.WriteString("- Faça UMA pergunta de cada vez, esperando a resposta antes da próxima.\n")
-	b.WriteString("- Perguntas só sobre negócio: o quê, por quê, para quem, que problema\n")
-	b.WriteString("  resolve, que valor gera, critérios de sucesso. NUNCA pergunte sobre\n")
-	b.WriteString("  tecnologia, arquitetura, banco de dados, API ou qualquer detalhe técnico\n")
-	b.WriteString("  de implementação.\n")
-	b.WriteString("- Em cada rodada, estime quantas perguntas ainda faltam depois dessa (pode\n")
-	b.WriteString("  mudar conforme as respostas).\n")
-	b.WriteString("- NÃO persiga entendimento perfeito: depois de cobrir o essencial (problema,\n")
-	b.WriteString("  público-alvo, valor gerado, critério de sucesso), prefira concluir a\n")
-	b.WriteString("  marcar done=true em vez de fazer mais uma pergunta.\n\n")
-
-	if priorDecisions != "" {
-		b.WriteString("Decisões já registradas numa sessão anterior:\n\n")
-		b.WriteString(priorDecisions)
-		b.WriteString("\n\nSe essas decisões já cobrem tudo que é necessário para escrever a\n")
-		b.WriteString("especificação, responda done=true imediatamente, sem perguntar nada.\n")
-		b.WriteString("Caso contrário, pergunte SOMENTE sobre o que ainda estiver faltando ou\n")
-		b.WriteString("pouco claro — não repita perguntas já respondidas acima.\n\n")
-	}
-
-	if forgeMD != "" {
-		b.WriteString("Contexto do sistema (FORGE.md):\n\n")
-		b.WriteString(forgeMD)
-		b.WriteString("\n\n")
-	}
-
-	fmt.Fprintf(&b, "Tipo de especificação: %s\n", specTypeLabels[specType])
-	fmt.Fprintf(&b, "Nome da funcionalidade: %s\n\n", name)
-	b.WriteString("Descrição inicial dada pelo usuário:\n\n")
-	b.WriteString(description)
-	b.WriteString("\n\nFaça a primeira pergunta agora.")
-
-	return b.String()
+func buildInterviewPrompt(specType, name, description, forgeMD, priorDecisions string) (string, error) {
+	return prompts.Render(prompts.SpecInterview, struct {
+		PriorDecisions string
+		ForgeMD        string
+		SpecTypeLabel  string
+		Name           string
+		Description    string
+	}{
+		PriorDecisions: priorDecisions,
+		ForgeMD:        forgeMD,
+		SpecTypeLabel:  specTypeLabels[specType],
+		Name:           name,
+		Description:    description,
+	})
 }
 
 // specFilePath retorna o caminho de specs/<slug>/spec.md.
